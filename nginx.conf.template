@@ -1,0 +1,60 @@
+# This file is a template.
+# Variables $PORT and ${ACTIVE_POOL} are substituted by envsubst on container start.
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    # Define the two possible upstream configurations
+    # 1. Blue is primary, Green is backup
+    upstream blue_primary {
+        # Blue server: Mark as primary.
+        # Try it 2 times before marking as failed for 5 seconds.
+        server app_blue:$PORT max_fails=2 fail_timeout=5s;
+        
+        # Green server: Mark as backup.
+        # Traffic is only sent here if blue is down.
+        server app_green:$PORT backup;
+    }
+
+    # 2. Green is primary, Blue is backup
+    upstream green_primary {
+        server app_green:$PORT max_fails=2 fail_timeout=5s;
+        server app_blue:$PORT backup;
+    }
+
+    server {
+        listen 8080;
+
+        location / {
+            # This is the magic!
+            # envsubst will replace ${ACTIVE_POOL} with 'blue' or 'green'
+            # resulting in 'proxy_pass http://blue_primary;' or 'proxy_pass http://green_primary;'
+            proxy_pass http://${ACTIVE_POOL}_primary;
+
+            # --- Failover & Timeout Policy ---
+            
+            # If a connection fails, try the next server (the 'backup')
+            # Retries on error, timeout, or any 5xx HTTP status.
+            proxy_next_upstream error timeout http_500 http_502 http_503 http_504;
+            proxy_next_upstream_tries 2; # Try primary, then backup (1 retry)
+
+            # --- Tight Timeouts (as required) ---
+            # Wait max 2s to connect to an upstream server
+            proxy_connect_timeout 2s;
+            # Wait max 5s for the upstream server to send a response
+            proxy_read_timeout 5s;
+            
+            # --- Header Forwarding ---
+            # Forward client headers to the app
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            
+            # Per the task, response headers (X-App-Pool, etc.)
+            # are passed back to the client by default. No 'proxy_hide_header' is used.
+        }
+    }
+}

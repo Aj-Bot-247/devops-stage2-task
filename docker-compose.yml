@@ -1,0 +1,52 @@
+services:
+  # --- Blue Application ---
+  app_blue:
+    image: ${BLUE_IMAGE}
+    container_name: app_blue
+    ports:
+      - "8081:${PORT}"
+    environment:
+      - PORT=${PORT}
+      - RELEASE_ID=${RELEASE_ID_BLUE}
+      - APP_POOL=blue
+
+  # --- Green Application ---
+  app_green:
+    image: ${GREEN_IMAGE}
+    container_name: app_green
+    ports:
+      - "8082:${PORT}"
+    environment:
+      - PORT=${PORT}
+      - RELEASE_ID=${RELEASE_ID_GREEN}
+      - APP_POOL=green
+
+  # --- Nginx Load Balancer ---
+  nginx:
+    image: nginx:1.25-alpine
+    container_name: nginx_load_balancer
+    volumes:
+      - ./nginx.conf.template:/etc/nginx/templates/nginx.conf.template
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=${PORT}
+      - ACTIVE_POOL=${ACTIVE_POOL}
+    depends_on:
+      - app_blue
+      - app_green
+    command: >
+      /bin/sh -c "
+        echo '--- Starting Nginx with ACTIVE_POOL=${ACTIVE_POOL} ---' &&
+        
+        # 1. Run envsubst to substitute $$PORT and $$ACTIVE_POOL
+        #    Note: '$$' is used to escape the $ for /bin/sh
+        envsubst '$$PORT $$ACTIVE_POOL' < /etc/nginx/templates/nginx.conf.template > /etc/nginx/nginx.conf &&
+        
+        echo '--- Generated /etc/nginx/nginx.conf: ---' &&
+        cat /etc/nginx/nginx.conf &&
+        
+        # 2. Start Nginx in the foreground
+        echo '--- Starting Nginx... ---' &&
+        nginx -g 'daemon off;'
+      "
